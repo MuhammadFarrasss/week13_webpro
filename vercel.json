@@ -1,0 +1,27 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "week13-task-api": {
+      "root": ".",
+      "framework": "express"
+    },
+    "week13-task-ui": {
+      "root": "frontend",
+      "framework": "vite"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "week13-task-api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "week13-task-ui"
+      }
+    }
+  ]
+}

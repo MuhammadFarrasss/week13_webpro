@@ -9,6 +9,7 @@ import { parseAiPriority } from './src/ai/ai.utils';
 
 const app = express();
 app.use(express.json());
+const api = express.Router();
 
 const PORT = Number(process.env.PORT || 3000);
 const SECRET = process.env.JWT_SECRET as string;
@@ -23,10 +24,18 @@ if (!AI_API_URL || !AI_API_KEY) {
   console.warn('Konfigurasi AI belum lengkap. Endpoint AI akan mengembalikan 503.');
 }
 
-const allowedOrigins = (process.env.CORS_ORIGIN || '')
+const configuredOrigins = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
+const vercelOrigins = [
+  process.env.VERCEL_URL,
+  process.env.VERCEL_BRANCH_URL,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL,
+]
+  .filter((origin): origin is string => Boolean(origin))
+  .map((origin) => (origin.startsWith('http') ? origin : `https://${origin}`));
+const allowedOrigins = [...new Set([...configuredOrigins, ...vercelOrigins])];
 
 app.use(
   cors({
@@ -51,10 +60,6 @@ const pool = databaseUrl
 if (process.env.NODE_ENV === 'production' && !pool) {
   throw new Error('DATABASE_URL wajib diatur pada environment production');
 }
-if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
-  throw new Error('CORS_ORIGIN wajib memuat origin frontend production');
-}
-
 const memoryTasks: Array<{
   id: number;
   title: string;
@@ -91,7 +96,7 @@ function authMiddleware(req: any, res: any, next: any) {
   }
 }
 
-app.post('/auth/login', (req, res) => {
+api.post('/auth/login', (req, res) => {
   const { username, password } = req.body;
   if (
     !ADMIN_USERNAME ||
@@ -105,7 +110,7 @@ app.post('/auth/login', (req, res) => {
   res.json({ access_token });
 });
 
-app.get('/tasks', authMiddleware, (_req, res) => {
+api.get('/tasks', authMiddleware, (_req, res) => {
   if (!pool) {
     res.json(memoryTasks);
     return;
@@ -116,7 +121,7 @@ app.get('/tasks', authMiddleware, (_req, res) => {
     .catch(() => res.status(500).json({ message: 'Gagal membaca task dari database' }));
 });
 
-app.post('/tasks', authMiddleware, (req, res) => {
+api.post('/tasks', authMiddleware, (req, res) => {
   const { title, description, priority } = req.body;
   if (!title || typeof title !== 'string' || title.trim().length < 3) {
     return res.status(400).json({ message: 'Judul minimal 3 karakter' });
@@ -142,7 +147,7 @@ app.post('/tasks', authMiddleware, (req, res) => {
 });
 
 // Endpoint AI terproteksi JWT dengan validasi input dan normalisasi output
-app.post('/ai/suggest-priority', authMiddleware, async (req, res) => {
+api.post('/ai/suggest-priority', authMiddleware, async (req, res) => {
   const { title, description } = req.body;
 
   if (!AI_API_URL || !AI_API_KEY) {
@@ -198,9 +203,12 @@ app.post('/ai/suggest-priority', authMiddleware, async (req, res) => {
   }
 });
 
-app.get('/health', (_req, res) => {
+api.get('/health', (_req, res) => {
   res.json({ status: 'ok', database: pool ? 'configured' : 'memory-development' });
 });
+
+app.use(api);
+app.use('/api', api);
 
 runMigration()
   .then(() => {

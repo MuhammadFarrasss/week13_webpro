@@ -34,6 +34,16 @@ Aplikasi task manager React + Express dengan autentikasi JWT, PostgreSQL, dan fi
 
 ## Deployment
 
+### Vercel multi-service project
+
+The root [vercel.json](vercel.json) defines `week13-task-api` (Express, repository root) and `week13-task-ui` (Vite, `frontend/`). Import the repository root as one Vercel project; do not set the project root to `frontend`.
+
+- Public route `/api/*` goes to the Express API; all other paths go to the Vite frontend.
+- The frontend uses `/api` in production and `http://localhost:3000` for local development. The Express API serves routes both at `/...` and `/api/...`.
+- No service binding is configured: the browser calls the API through the public same-origin `/api/*` rewrite, not through a server-side service call. The API calls Groq and PostgreSQL, which are external providers, not Vercel services.
+- Configure `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `DATABASE_URL`, `DB_SSL`, `AI_API_URL`, `AI_API_KEY`, and `AI_MODEL` in Vercel Project Environment Variables. `CORS_ORIGIN` is optional; if set, use Vercel deployment/custom-domain origins, not `http://localhost:5173`.
+- The API runs [migrations/001_create_tasks.sql](migrations/001_create_tasks.sql) during startup. Set the same production variables for the Vercel environments you intend to deploy.
+
 ### Backend and frontend (Render)
 
 1. Push perubahan ke GitHub, lalu di Render pilih **New + → Blueprint** dan pilih repositori ini.
