@@ -3,7 +3,8 @@
   "services": {
     "week13-task-api": {
       "root": ".",
-      "framework": "express"
+      "framework": "express",
+      "buildCommand": "npx tsc --noEmit --module esnext --moduleResolution bundler --target es2022 --skipLibCheck server.ts src/ai/ai.utils.ts"
     },
     "week13-task-ui": {
       "root": "frontend",
