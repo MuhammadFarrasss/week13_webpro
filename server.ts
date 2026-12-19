@@ -2,15 +2,65 @@ import express from 'express';
 import cors from 'cors';
 import jwt from 'jsonwebtoken';
 import 'dotenv/config';
+import pg from 'pg';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { parseAiPriority } from './src/ai/ai.utils';
 
 const app = express();
-app.use(cors());
 app.use(express.json());
 
-const SECRET = process.env.JWT_SECRET || 'jwt_praktikum_web';
+const PORT = Number(process.env.PORT || 3000);
+const SECRET = process.env.JWT_SECRET as string;
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+const AI_API_URL = process.env.AI_API_URL;
+const AI_API_KEY = process.env.AI_API_KEY;
+const AI_MODEL = process.env.AI_MODEL || 'openai/gpt-oss-20b';
 
-const tasks = [
+if (!SECRET) throw new Error('JWT_SECRET wajib diatur');
+if (!AI_API_URL || !AI_API_KEY) {
+  console.warn('Konfigurasi AI belum lengkap. Endpoint AI akan mengembalikan 503.');
+}
+
+const allowedOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error(`Origin tidak diizinkan: ${origin}`));
+      }
+    },
+  }),
+);
+
+const databaseUrl = process.env.DATABASE_URL;
+const pool = databaseUrl
+  ? new pg.Pool({
+      connectionString: databaseUrl,
+      ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
+    })
+  : null;
+
+if (process.env.NODE_ENV === 'production' && !pool) {
+  throw new Error('DATABASE_URL wajib diatur pada environment production');
+}
+if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
+  throw new Error('CORS_ORIGIN wajib memuat origin frontend production');
+}
+
+const memoryTasks: Array<{
+  id: number;
+  title: string;
+  description: string;
+  priority: 'low' | 'medium' | 'high';
+}> = [
   {
     id: 1,
     title: 'Setup proyek Pekan 13',
@@ -18,6 +68,15 @@ const tasks = [
     priority: 'high',
   },
 ];
+
+async function runMigration() {
+  if (!pool) return;
+  const migration = await readFile(
+    resolve(process.cwd(), 'migrations', '001_create_tasks.sql'),
+    'utf8',
+  );
+  await pool.query(migration);
+}
 
 function authMiddleware(req: any, res: any, next: any) {
   const header = req.headers.authorization;
@@ -34,7 +93,12 @@ function authMiddleware(req: any, res: any, next: any) {
 
 app.post('/auth/login', (req, res) => {
   const { username, password } = req.body;
-  if (username !== 'admin' || password !== '123456') {
+  if (
+    !ADMIN_USERNAME ||
+    !ADMIN_PASSWORD ||
+    username !== ADMIN_USERNAME ||
+    password !== ADMIN_PASSWORD
+  ) {
     return res.status(401).json({ message: 'Username atau password salah' });
   }
   const access_token = jwt.sign({ sub: 1, username }, SECRET, { expiresIn: '1d' });
@@ -42,7 +106,14 @@ app.post('/auth/login', (req, res) => {
 });
 
 app.get('/tasks', authMiddleware, (_req, res) => {
-  res.json(tasks);
+  if (!pool) {
+    res.json(memoryTasks);
+    return;
+  }
+  pool
+    .query('SELECT id, title, description, priority FROM tasks ORDER BY created_at DESC')
+    .then((result) => res.json(result.rows))
+    .catch(() => res.status(500).json({ message: 'Gagal membaca task dari database' }));
 });
 
 app.post('/tasks', authMiddleware, (req, res) => {
@@ -56,13 +127,27 @@ app.post('/tasks', authMiddleware, (req, res) => {
     description: description || '',
     priority: ['low', 'medium', 'high'].includes(priority) ? priority : 'medium',
   };
-  tasks.push(newTask);
-  res.status(201).json(newTask);
+  if (!pool) {
+    memoryTasks.push(newTask);
+    res.status(201).json(newTask);
+    return;
+  }
+  pool
+    .query(
+      'INSERT INTO tasks (title, description, priority) VALUES ($1, $2, $3) RETURNING id, title, description, priority',
+      [newTask.title, newTask.description, newTask.priority],
+    )
+    .then((result) => res.status(201).json(result.rows[0]))
+    .catch(() => res.status(500).json({ message: 'Gagal menyimpan task ke database' }));
 });
 
 // Endpoint AI terproteksi JWT dengan validasi input dan normalisasi output
 app.post('/ai/suggest-priority', authMiddleware, async (req, res) => {
   const { title, description } = req.body;
+
+  if (!AI_API_URL || !AI_API_KEY) {
+    return res.status(503).json({ message: 'Konfigurasi AI belum lengkap di server production.' });
+  }
 
   // 1. Validasi input sebelum dikirim ke model
   if (!title || typeof title !== 'string' || title.trim().length < 3) {
@@ -70,14 +155,14 @@ app.post('/ai/suggest-priority', authMiddleware, async (req, res) => {
   }
 
   try {
-    const response = await fetch(process.env.AI_API_URL!, {
+    const response = await fetch(AI_API_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.AI_API_KEY}`,
+        Authorization: `Bearer ${AI_API_KEY}`,
       },
       body: JSON.stringify({
-        model: process.env.AI_MODEL || 'openai/gpt-oss-20b',
+        model: AI_MODEL,
         messages: [
           {
             role: 'system',
@@ -113,6 +198,17 @@ app.post('/ai/suggest-priority', authMiddleware, async (req, res) => {
   }
 });
 
-app.listen(3000, () => {
-  console.log('Backend berjalan di http://localhost:3000');
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok', database: pool ? 'configured' : 'memory-development' });
 });
+
+runMigration()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Backend berjalan pada port ${PORT}`);
+    });
+  })
+  .catch((error) => {
+    console.error('Migrasi database production gagal:', error);
+    process.exit(1);
+  });

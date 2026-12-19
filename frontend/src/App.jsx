@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 
-const API_URL = 'http://localhost:3000';
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '');
 
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem('token') || '');
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('123456');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
   const [tasks, setTasks] = useState([]);
@@ -113,7 +113,6 @@ export default function App() {
     return (
       <div style={{ maxWidth: 360, margin: '60px auto', fontFamily: 'sans-serif' }}>
         <h2>Login Task Manager</h2>
-        <p style={{ fontSize: 13, color: '#888' }}>Default: admin / 123456</p>
         {error && <p style={{ color: 'red' }}>{error}</p>}
         <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" required style={{ padding: 8 }} />
